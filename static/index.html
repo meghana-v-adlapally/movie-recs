@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Movie Recommendations</title>
+<style>
+  :root { --bg:#faf9f7; --fg:#1d1c1a; --muted:#6b6862; --line:#e4e1dc; --accent:#c2410c; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#161513; --fg:#ecebe8; --muted:#9a968f; --line:#2e2c29; --accent:#fb923c; }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; font:16px/1.5 system-ui, -apple-system, Segoe UI, sans-serif; background:var(--bg); color:var(--fg); }
+  main { max-width:720px; margin:0 auto; padding:48px 20px; }
+  h1 { font-size:28px; margin:0 0 4px; }
+  .sub { color:var(--muted); margin:0 0 28px; }
+  form { display:flex; gap:10px; flex-wrap:wrap; }
+  input { font:inherit; padding:10px 12px; border:1px solid var(--line); border-radius:8px; background:transparent; color:inherit; }
+  #q { flex:1 1 280px; }
+  #k { width:90px; }
+  label.k { display:flex; align-items:center; gap:8px; color:var(--muted); font-size:14px; }
+  button { font:inherit; padding:10px 18px; border:0; border-radius:8px; background:var(--accent); color:#fff; cursor:pointer; }
+  button:disabled { opacity:.6; cursor:default; }
+  #status { color:var(--muted); font-size:14px; margin:20px 0 8px; min-height:1.5em; }
+  ol { list-style:none; padding:0; margin:0; counter-reset:r; }
+  li { counter-increment:r; border-top:1px solid var(--line); padding:14px 0 14px 40px; position:relative; }
+  li::before { content:counter(r); position:absolute; left:0; top:14px; color:var(--muted); font-variant-numeric:tabular-nums; }
+  .t { font-weight:600; }
+  .meta { color:var(--muted); font-size:13px; }
+  .ov { margin:4px 0 0; font-size:14px; }
+  footer { margin-top:56px; padding-top:20px; border-top:1px solid var(--line); color:var(--muted); font-size:14px; }
+  footer h2 { font-size:15px; color:var(--fg); margin:0 0 6px; }
+  footer a { color:var(--accent); }
+  code { font-size:13px; }
+  .score { float:right; color:var(--muted); font-size:13px; font-variant-numeric:tabular-nums; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Find movies like…</h1>
+  <p class="sub">Type a movie you liked, or describe what you're in the mood for.</p>
+
+  <form id="f">
+    <input id="q" list="titles" maxlength="200" placeholder="e.g. Inception, or “funny heist movie”" autocomplete="off" required>
+    <datalist id="titles"></datalist>
+    <label class="k">Results <input id="k" type="number" min="1" max="20" value="5"></label>
+    <button id="go">Recommend</button>
+  </form>
+
+  <p id="status"></p>
+  <ol id="results"></ol>
+
+  <footer>
+    <h2>How it works</h2>
+    <p>Each movie's title, genres and plot are turned into a 1,536-number vector with OpenAI's
+      <code>text-embedding-3-small</code> model, computed once and cached. Searching a title reuses
+      that movie's vector; free-text searches are embedded on the fly. Movies are ranked by cosine
+      similarity, so "% match" is how closely two descriptions point in the same direction in
+      meaning space.</p>
+    <p>Python · FastAPI · NumPy · OpenAI Embeddings ·
+      <a href="https://github.com/meghana-v-adlapally/movie-recs">Source on GitHub</a></p>
+  </footer>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
+
+fetch("/api/titles").then(r => r.json()).then(list => {
+  $("titles").innerHTML = list.map(t => `<option value="${esc(t)}">`).join("");
+});
+
+$("f").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const q = $("q").value.trim();
+  const k = Math.min(20, Math.max(1, parseInt($("k").value, 10) || 5));
+  $("k").value = k;
+  $("go").disabled = true;
+  $("status").textContent = "Finding recommendations…";
+  $("results").innerHTML = "";
+  try {
+    const res = await fetch(`/api/recommend?q=${encodeURIComponent(q)}&k=${k}`);
+    if (!res.ok) throw new Error((await res.json()).detail || res.statusText);
+    const data = await res.json();
+    $("status").textContent = data.mode === "title"
+      ? `${data.results.length} movies similar to ${data.matched}`
+      : `${data.results.length} movies matching “${data.query}”`;
+    $("results").innerHTML = data.results.map(m => `
+      <li>
+        <span class="score">${(m.score * 100).toFixed(0)}% match</span>
+        <div class="t">${esc(m.title)} <span class="meta">(${esc(m.year)})</span></div>
+        <div class="meta">${m.genres.map(esc).join(" · ")}</div>
+        <p class="ov">${esc(m.overview)}</p>
+      </li>`).join("");
+  } catch (err) {
+    $("status").textContent = "Something went wrong: " + err.message;
+  } finally {
+    $("go").disabled = false;
+  }
+});
+</script>
+</body>
+</html>
